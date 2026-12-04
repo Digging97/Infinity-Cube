@@ -14,6 +14,7 @@
 
 #include <Arduino.h>
 #include "configuration.h"
+#include "indicators.h"
 
 class LedWipe {
 public:
@@ -24,6 +25,7 @@ public:
 
     void update(bool masterOn) {
         if (!masterOn) {
+            indicators.reset();
             phase = PAINT;
             pos   = startPos();
             return;
@@ -32,12 +34,50 @@ public:
         handleEncoders();
         handleButtons();
 
-        if (paused) return;
+        bool stepped = false;
+        if (!paused) {
+            unsigned long now = millis();
+            if (now - lastStep >= interval()) {
+                lastStep = now;
+                step();
+                stepped = true;
+            }
+        }
 
-        unsigned long now = millis();
-        if (now - lastStep < interval()) return;
-        lastStep = now;
+        indicators.update(brightness);   // paints flash, manages brightness floor
+        if (stepped || indicators.isFlashing()) FastLED.show();
+    }
 
+private:
+    enum Phase : uint8_t { PAINT, ERASE };
+    enum Mode  : uint8_t { FIXED, DRIFT };
+
+    Phase phase = PAINT;
+    Mode  mode  = FIXED;
+    int   pos   = 0;
+    int8_t dir  = 1;
+    uint8_t hue = 0;
+    int16_t speedLevel = 128;
+    uint8_t brightness = BRIGHT_MAX;
+    bool    paused  = false;
+    unsigned long lastStep = 0;
+    ButtonIndicators indicators;
+
+    int startPos() const { return (dir > 0) ? 0 : NUM_LEDS - 1; }
+    int endLimit() const { return (dir > 0) ? NUM_LEDS : -1; }
+    bool finished() const { return (dir > 0) ? (pos >= NUM_LEDS) : (pos < 0); }
+
+    uint16_t interval() const { return map(speedLevel, 0, 255, 400, 2); }
+
+    void repaintLit() {
+        if (phase == PAINT) {
+            for (int i = startPos(); i != pos; i += dir) leds[i] = CHSV(hue, 255, 255);
+        } else {
+            for (int i = pos; i != endLimit(); i += dir) leds[i] = CHSV(hue, 255, 255);
+        }
+    }
+
+    void step() {
         if (phase == PAINT) {
             leds[pos] = CHSV(hue, 255, 255);
             pos += dir;
@@ -48,64 +88,40 @@ public:
             if (finished()) {
                 phase = PAINT;
                 pos   = startPos();
-                if (mode == DRIFT) hue += 8;   // DRIFT mode: nudge colour each wipe
+                if (mode == DRIFT) hue += 8;
             }
-        }
-        FastLED.show();
-    }
-
-private:
-    enum Phase : uint8_t { PAINT, ERASE };
-    enum Mode  : uint8_t { FIXED, DRIFT };
-
-    Phase phase      = PAINT;
-    Mode  mode       = FIXED;
-    int   pos        = 0;
-    int8_t dir       = 1;
-    uint8_t hue      = 0;
-    int16_t speedLevel = 128;   // 0 = slowest, 255 = fastest
-    uint8_t brightness = BRIGHT_MAX;
-    bool    paused   = false;
-    unsigned long lastStep = 0;
-
-    int startPos() const { return (dir > 0) ? 0 : NUM_LEDS - 1; }
-    int endLimit() const { return (dir > 0) ? NUM_LEDS : -1; }
-    bool finished() const { return (dir > 0) ? (pos >= NUM_LEDS) : (pos < 0); }
-
-    uint16_t interval() const { return map(speedLevel, 0, 255, 400, 2); }
-
-    // Recolour every LED that is currently glowing.
-    // PAINT: lit range is [startPos, pos) — ERASE: lit range is [pos, endLimit)
-    void repaintLit() {
-        if (phase == PAINT) {
-            for (int i = startPos(); i != pos; i += dir) leds[i] = CHSV(hue, 255, 255);
-        } else {
-            for (int i = pos; i != endLimit(); i += dir) leds[i] = CHSV(hue, 255, 255);
         }
     }
 
     void handleEncoders() {
         int d = controls.hueDelta();
         if (d) {
-            hue = (uint8_t)(hue + d);                 // ±1 per detent (was ±16)
+            hue = (uint8_t)(hue + d);
             repaintLit();
-            FastLED.show();                           // recolour immediately
         }
 
         d = controls.speedDelta();
-        if (d) speedLevel = constrain(speedLevel + d * 2, 0, 255);   // ±2/detent
+        if (d) speedLevel = constrain(speedLevel + d * 2, 0, 255);
 
         d = controls.brightDelta();
-        if (d) {
-            brightness = constrain(brightness + d * 2, 0, BRIGHT_MAX); // ±2/detent
-            FastLED.setBrightness(brightness);
-        }
+        if (d) brightness = constrain(brightness + d * 2, 0, BRIGHT_MAX);
+        // NOTE: FastLED.setBrightness() is now owned by indicators.update()
     }
 
     void handleButtons() {
-        if (controls.huePressed())    mode = (mode == FIXED) ? DRIFT : FIXED;
-        if (controls.speedPressed())  { dir = -dir; pos = startPos(); }
-        if (controls.brightPressed()) paused = !paused;
+        if (controls.huePressed()) {
+            mode = (mode == FIXED) ? DRIFT : FIXED;
+            indicators.flash(ButtonIndicators::HUE_RED,   1, 9);    // stripes 1 & 9
+        }
+        if (controls.speedPressed()) {
+            dir = -dir;
+            pos = startPos();
+            indicators.flash(ButtonIndicators::HUE_GREEN, 4, 8);    // stripes 4 & 8
+        }
+        if (controls.brightPressed()) {
+            paused = !paused;
+            indicators.flash(ButtonIndicators::HUE_BLUE,  5, 24);   // stripes 5 & 24
+        }
     }
 };
 

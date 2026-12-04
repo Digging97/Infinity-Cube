@@ -11,7 +11,7 @@
 #include <Encoder.h>
 #include <Bounce2.h>
 
-// Pin assignments (moved here from configuration.h)
+// Pin assignments
 #define BTN_HUE    2
 #define BTN_SPEED  5
 #define BTN_BRIGHT 9
@@ -24,6 +24,7 @@
 #define ENC_BRIGHT_B 11
 
 const unsigned long DEBOUNCE_MS = 25;
+
 
 class Controls {
 public:
@@ -42,9 +43,9 @@ public:
         btnHue.update();
         btnSpeed.update();
         btnBright.update();
-        hueD    = detents(encHue);
-        speedD  = detents(encSpeed);
-        brightD = detents(encBright);
+        hueD    = detents(encHue, hueCarry);
+        speedD  = detents(encSpeed, speedCarry);
+        brightD = detents(encBright, brightCarry);
     }
 
     int hueDelta()    const { return hueD; }      // detents since last update()
@@ -56,6 +57,9 @@ public:
     bool brightPressed() { return btnBright.fell(); }
 
 private:
+
+    static const int COUNTS_PER_DETENT = 4;
+    static const bool INVERT_DIRECTION = true;
     Encoder encHue   {ENC_HUE_A, ENC_HUE_B};
     Encoder encSpeed {ENC_SPEED_A, ENC_SPEED_B};
     Encoder encBright{ENC_BRIGHT_A, ENC_BRIGHT_B};
@@ -65,11 +69,18 @@ private:
     Bounce btnBright = Bounce();
 
     int hueD = 0, speedD = 0, brightD = 0;
+    int hueCarry = 0, speedCarry = 0, brightCarry = 0;
 
-    static int detents(Encoder &enc) {
+
+    
+    static int detents(Encoder &enc, int &carry) {
         long d = enc.read();
         enc.write(0);
-        return (int)(d / 4);   // 4 quadrature counts per detent
+        if (INVERT_DIRECTION) d = -d;         // <-- flip the sign
+        carry += (int)d;
+        int det = carry / COUNTS_PER_DETENT;
+        carry -= det * COUNTS_PER_DETENT;
+        return det;
     }
 };
 
